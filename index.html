@@ -78,12 +78,17 @@ input.ans{width:100%;margin-top:18px;font:700 20px Manrope,sans-serif;padding:12
 .set input[type=range]{width:100%;accent-color:var(--acc)}
 .set .mini{color:var(--on);border-color:rgba(255,255,255,.4);margin-top:10px;min-height:44px}
 .set p{font-size:13px;color:var(--onsoft);margin:12px 0}
+.set .chk{display:flex;align-items:center;gap:10px;color:var(--on);font-size:15px;min-height:44px;margin-top:8px}
+.set .chk input{width:22px;height:22px;accent-color:var(--acc)}
 .head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .head h1{margin:0}
 .langs{display:flex;background:rgba(0,0,0,.2);border-radius:12px;padding:3px}
 .lang{border:0;background:transparent;color:var(--onsoft);border-radius:9px;padding:0 14px;min-height:40px;font:700 15px Manrope,sans-serif;cursor:pointer}
 .lang[aria-pressed=true]{background:var(--acc);color:#15203f}
 .note{font-size:13px;color:var(--soft);margin-top:8px}
+.lbl{font-size:14px;font-weight:700;color:var(--soft);margin-top:10px}
+.bulk{margin-top:14px;color:var(--ink)}.bulk summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center;color:var(--soft)}
+.bulk textarea{width:100%;font:16px/1.4 Manrope,sans-serif;padding:10px;border-radius:12px;border:2px solid var(--line);background:transparent;color:var(--ink)}
 .pop{animation:pop .25s ease}
 @keyframes pop{from{transform:scale(.96);opacity:.4}to{transform:none;opacity:1}}
 @media(prefers-reduced-motion:reduce){.pop{animation:none}.slot{transition:none}}
@@ -111,6 +116,7 @@ input.ans{width:100%;margin-top:18px;font:700 20px Manrope,sans-serif;padding:12
     <select id="voice"></select>
     <label for="rate">Скорость: <span id="rateV"></span></label>
     <input type="range" id="rate" min="0.5" max="1.2" step="0.05">
+    <label class="chk"><input type="checkbox" id="auto"> Озвучивать слово сразу, как оно появляется</label>
     <button class="mini" id="test" type="button">Проверить голос</button>
     <p>Встроенный голос записан прямо в приложение и работает на любом телефоне без интернета. Ниже в списке — голоса вашего устройства, если они есть. Лучше всего звучат голоса с пометкой Natural или Online (браузер Edge) и Google (Chrome). На iPhone и Mac можно скачать голос получше: Настройки → Универсальный доступ → Устный контент → Голоса → English, версия «Улучшенный».</p>
   </details>
@@ -1152,11 +1158,19 @@ function loadState(){
   S={level:'Все',known:[],repeat:[],learn:{}};
   try{const s=JSON.parse(localStorage.getItem(LANGS[LANG].key));if(s&&Array.isArray(s.known))S={...S,...s}}catch(e){}
   if(!S.learn||typeof S.learn!=='object')S.learn={};
+  if(!Array.isArray(S.custom))S.custom=[];
+  if(!S.customSeq)S.customSeq=100000;
 }
-WORDS=parseWords(LANGS[LANG].raw);loadState();
+let BYID=new Map();
+const W=id=>BYID.get(+id)||{id,lv:'',ct:'',en:'?',ru:'?'};
+function buildWords(){
+  WORDS=parseWords(LANGS[LANG].raw).concat(S.custom.map(c=>({id:c.id,lv:'Мои',ct:'Мои слова',en:c.en,ru:c.ru,mine:true})));
+  BYID=new Map(WORDS.map(w=>[w.id,w]));
+}
+loadState();buildWords();
 const save=()=>{try{localStorage.setItem(LANGS[LANG].key,JSON.stringify(S))}catch(e){}};
 
-let mode='cards',cur=null,revealed=false,answered=false;
+let mode='cards',cur=null,revealed=false,answered=false,lastSaid=null;
 let round=null,lt=null;
 
 const $=id=>document.getElementById(id);
@@ -1172,7 +1186,7 @@ function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random
 const hintText=(en,l)=>en.split(' ').map(t=>/^[A-Za-zÄÖÜäöüß]/.test(t)?t.slice(0,l)+'·'.repeat(Math.max(0,t.length-l)):t).join(' ');
 
 function header(){
-  const tabs=[['cards','Карточки',''],['learn','На изучении',learnIds().length],['known','Знаю',S.known.length],['folder','Повтор',S.repeat.length+'/'+NEED]];
+  const tabs=[['cards','Карточки',''],['learn','На изучении',learnIds().length],['known','Знаю',S.known.length],['folder','Повтор',S.repeat.length+'/'+NEED],['mine','Мои слова',S.custom.length]];
   const active=mode==='repeat'?'cards':mode==='train'?'learn':mode;
   $('tabs').innerHTML=tabs.map(([m,t,n])=>`<button class="tab" data-m="${m}" aria-current="${active===m}">${t}${n!==''?`<b>${n}</b>`:''}</button>`).join('');
   $('top').hidden=active!=='cards';
@@ -1202,13 +1216,18 @@ function renderCards(){
       <div class="tag"><span>${esc(cur.lv)}</span><span>${esc(cur.ct)}</span></div>
       <div class="word">${esc(cur.en)}</div>
       <div class="tr${revealed?'':' hide'}">${esc(cur.ru)}</div>
-      ${revealed?'':'<button class="show" id="show">Показать перевод</button>'}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+        ${canSpeak?`<button class="show" id="sayCard">${SPK}Прослушать</button>`:''}
+        ${revealed?'':'<button class="show" id="show">Показать перевод</button>'}
+      </div>
     </div>
     <div class="row">${answered
       ?'<button class="big go" id="next">Дальше</button>'
       :'<button class="big no" id="no">Не знаю</button><button class="big yes" id="yes">Знаю</button>'}</div>
     <p class="hint">Клавиши: ← не знаю · → знаю · пробел — перевод</p>`;
   if($('show'))$('show').onclick=()=>{revealed=true;renderCards()};
+  if($('sayCard'))$('sayCard').onclick=()=>speak(cur.en);
+  if(cur.id!==lastSaid){lastSaid=cur.id;if(S.auto!==false)speak(cur.en)}
   if($('yes'))$('yes').onclick=know;
   if($('no'))$('no').onclick=dontKnow;
   if($('next'))$('next').onclick=afterNo;
@@ -1311,7 +1330,7 @@ function renderRepeat(){
     $('back').focus();header();return;
   }
   if(r.stage==='study'){
-    const w=WORDS[r.ids[r.i]],last=r.i===r.ids.length-1;
+    const w=W(r.ids[r.i]),last=r.i===r.ids.length-1;
     $('view').innerHTML=`<div class="card pop">
         <div class="tag"><span>${STAGES.study}</span><span>${r.i+1} из ${r.ids.length}</span></div>
         <div class="word">${esc(w.en)}</div>
@@ -1321,14 +1340,14 @@ function renderRepeat(){
       <div class="row">${r.i?'<button class="big no" id="prev" style="background:#8a93b8">Назад</button>':''}
         <button class="big go" id="next" style="${r.i?'grid-column:auto':''}">${last?'Начать писать':'Дальше'}</button></div>
       <p class="hint">Прочитайте слово и перевод, послушайте произношение</p>`;
-    speak(w.en);
+    if(S.auto!==false)speak(w.en);
     if($('say'))$('say').onclick=()=>speak(w.en);
     if($('prev'))$('prev').onclick=()=>{r.i--;renderRepeat()};
     $('next').onclick=()=>{if(last)nextStage();else{r.i++;renderRepeat()}};
     $('next').focus();return;
   }
   if(!r.queue.length){nextStage();return}
-  const w=WORDS[r.queue[0]];
+  const w=W(r.queue[0]);
   const top=`<span>${STAGES[r.stage]}</span><span>${r.done.size} из ${r.ids.length}</span>`;
   if(r.stage==='write'){
     $('view').innerHTML=askBox(w,top,`<div class="word" style="font-size:clamp(24px,6vw,34px)">${esc(w.ru)}</div>`,r.hint);
@@ -1343,7 +1362,7 @@ function renderRepeat(){
   wireAsk(w,r,checkRepeat);
 }
 function checkRepeat(){
-  const r=round,w=WORDS[r.queue[0]],inp=$('ans'),v=inp.value.trim();
+  const r=round,w=W(r.queue[0]),inp=$('ans'),v=inp.value.trim();
   if(!v){inp.focus();return}
   const ok=same(v,w.en),fb=$('fb');inp.disabled=true;
   const tail=r.stage==='listen'?` — ${w.ru}`:'';
@@ -1369,14 +1388,14 @@ function renderTrain(){
       <div class="row"><button class="big go" id="back">К карточкам</button></div>`;
     $('back').onclick=()=>{mode='cards';render()};return;
   }
-  const w=WORDS[lt.id],st=S.learn[lt.id];
+  const w=W(lt.id),st=S.learn[lt.id];
   $('view').innerHTML=askBox(w,`<span>Повторов: ${st.reps} ${dots(st.streak)}</span><span>${lt.n?`${lt.ok} из ${lt.n}`:esc(w.lv)}</span>`,`<div class="word" style="font-size:clamp(24px,6vw,34px)">${esc(w.ru)}</div>`,lt.hint)
     +`<div class="row"><button class="big yes" id="stop" style="grid-column:1/-1;background:transparent;border:1.5px solid rgba(255,255,255,.35)">Закончить тренировку</button></div>`;
   wireAsk(w,lt,checkTrain);
   $('stop').onclick=()=>{mode='learn';render()};
 }
 function checkTrain(){
-  const w=WORDS[lt.id],inp=$('ans'),v=inp.value.trim();
+  const w=W(lt.id),inp=$('ans'),v=inp.value.trim();
   if(!v){inp.focus();return}
   const st=S.learn[lt.id],ok=same(v,w.en),fb=$('fb');inp.disabled=true;
   st.reps++;lt.n++;
@@ -1394,7 +1413,7 @@ function renderLearnList(){
   const ids=learnIds().sort((a,b)=>S.learn[a].reps-S.learn[b].reps);
   $('view').innerHTML=`<p class="intro">Слова, которые вы один раз написали правильно в повторе. В тренировке чаще попадаются те, что повторялись меньше всего. После ${GOAL} верных ответов подряд слово переходит в «Знаю».</p>
     <div class="row" style="margin:0 0 14px"><button class="big go" id="train" ${ids.length?'':'disabled'}>Тренировать</button></div>
-    <div class="list pop">${ids.length?ids.map(id=>{const w=WORDS[id],st=S.learn[id];
+    <div class="list pop">${ids.length?ids.map(id=>{const w=W(id),st=S.learn[id];
       return `<div><span><b>${esc(w.en)}</b><span class="meta">${esc(w.ru)}</span></span><span class="r"><span>повторов: ${st.reps}${dots(st.streak)}</span><button class="mini" data-act="toKnown" data-id="${id}">В «Знаю»</button></span></div>`}).join('')
       :'<p class="empty">Пока пусто. Слова попадают сюда после повтора из 7 слов.</p>'}</div>`;
   if(ids.length)$('train').onclick=startTrain;
@@ -1402,12 +1421,12 @@ function renderLearnList(){
 function renderKnown(){
   const ids=S.known.slice().reverse();
   $('view').innerHTML=`<p class="intro">Слова, которые вы отметили «Знаю» или выучили в тренировке. Если слово забылось, верните его на изучение.</p>
-    <div class="list pop">${ids.length?ids.map(id=>{const w=WORDS[id];
+    <div class="list pop">${ids.length?ids.map(id=>{const w=W(id);
       return `<div><span><b>${esc(w.en)}</b><span class="meta">${esc(w.ru)}</span></span><span class="r"><span>${esc(w.lv)}</span><button class="mini" data-act="toLearn" data-id="${id}">На изучение</button></span></div>`}).join('')
       :'<p class="empty">Пока пусто.</p>'}</div>`;
 }
 function renderFolder(){
-  const items=S.repeat.map(id=>WORDS[id]);
+  const items=S.repeat.map(id=>W(id));
   $('view').innerHTML=`<p class="intro">Слова, на которые вы нажали «Не знаю». Когда их наберётся ${NEED}, начнётся повтор с написанием.</p>
     <div class="list pop">${items.length
       ?items.map(w=>`<div><span><b>${esc(w.en)}</b></span><span class="r">${esc(w.ru)}</span></div>`).join('')
@@ -1426,7 +1445,66 @@ function render(){
   else if(mode==='train')renderTrain();
   else if(mode==='learn')renderLearnList();
   else if(mode==='known')renderKnown();
+  else if(mode==='mine')renderMine();
   else renderFolder();
+}
+
+/* ---------- my own words ---------- */
+let mineMsg='';
+function statusOf(id){return S.known.includes(id)?'знаю':isLearn(id)?'на изучении':S.repeat.includes(id)?'в повторе':'новое'}
+function addWord(en,ru){
+  en=en.trim().replace(/\s+/g,' ');ru=ru.trim().replace(/\s+/g,' ');
+  if(!en||!ru)return 'empty';
+  const ex=WORDS.find(w=>w.en.toLowerCase()===en.toLowerCase());
+  if(ex){
+    if(ex.mine)return 'dup';
+    S.known=S.known.filter(x=>x!==ex.id);S.repeat=S.repeat.filter(x=>x!==ex.id);
+    if(!isLearn(ex.id))S.learn[ex.id]={reps:0,streak:0};
+    return 'builtin';
+  }
+  const id=++S.customSeq;S.custom.push({id,en,ru});S.learn[id]={reps:0,streak:0};
+  return 'ok';
+}
+function renderMine(){
+  const items=S.custom.slice().reverse();
+  const adv=LANGS[LANG].adv;
+  $('view').innerHTML=`<p class="intro">Добавляйте свои слова. Они сразу попадают в раздел «На изучении» и тренируются вместе с остальными.</p>
+    <form class="card pop" id="addForm" style="min-height:0;align-items:stretch;text-align:left">
+      <label class="lbl" for="newEn">Слово ${adv}</label>
+      <input class="ans" style="margin-top:4px;text-align:left" id="newEn" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${LANG==='de'?'например: der Hund':'например: dog'}">
+      <label class="lbl" for="newRu">Перевод</label>
+      <input class="ans" style="margin-top:4px;text-align:left" id="newRu" autocomplete="off" placeholder="например: собака">
+      <div class="fb ${mineMsg.startsWith('!')?'bad':'ok'}" id="mineFb">${esc(mineMsg.replace(/^!/,''))}</div>
+      <button class="big go" type="submit" style="margin-top:6px">Добавить в «На изучении»</button>
+      <details class="bulk"><summary>Добавить сразу списком</summary>
+        <p class="note">Каждое слово с новой строки, перевод через тире: <b>${LANG==='de'?'der Hund — собака':'dog — собака'}</b></p>
+        <textarea id="bulk" rows="5" placeholder="${LANG==='de'?'der Hund — собака\ndie Katze — кошка':'dog — собака\ncat — кошка'}"></textarea>
+        <button class="big go" type="button" id="bulkBtn" style="margin-top:8px">Добавить список</button>
+      </details>
+    </form>
+    <div class="list pop" style="margin-top:16px">${items.length?items.map(c=>`<div><span><b>${esc(c.en)}</b><span class="meta">${esc(c.ru)} · ${statusOf(c.id)}</span></span><span class="r"><button class="mini" data-act="delMine" data-id="${c.id}">Удалить</button></span></div>`).join('')
+      :'<p class="empty">Своих слов пока нет.</p>'}</div>`;
+  mineMsg='';
+  $('addForm').onsubmit=e=>{e.preventDefault();
+    const en=$('newEn').value,ru=$('newRu').value,r=addWord(en,ru);
+    mineMsg=r==='ok'?`Добавлено: ${en.trim()} — в «На изучении»`:r==='builtin'?`«${en.trim()}» уже есть в словаре — перенесено в «На изучении»`:r==='dup'?`!«${en.trim()}» уже есть в ваших словах`:'!Заполните слово и перевод';
+    if(r==='ok'||r==='builtin'){buildWords();save()}
+    render();if(r!=='ok'&&r!=='builtin'){$('newEn').value=en;$('newRu').value=ru}
+    $('newEn').focus()};
+  $('bulkBtn').onclick=()=>{
+    let ok=0,moved=0,bad=0;
+    for(const line of $('bulk').value.split('\n')){
+      if(!line.trim())continue;
+      const m=line.split(/\s+[—–-]\s+|\t|\s*[—–]\s*/);
+      if(m.length<2){bad++;continue}
+      const r=addWord(m[0],m.slice(1).join(' — '));
+      if(r==='ok')ok++;else if(r==='builtin')moved++;else bad++;
+      if(r==='ok')buildWords();
+    }
+    buildWords();save();
+    mineMsg=(ok+moved)?`Добавлено: ${ok}${moved?`, из словаря перенесено: ${moved}`:''}${bad?`, пропущено строк: ${bad}`:''}`:'!Не удалось разобрать строки. Пишите так: слово — перевод';
+    render();
+  };
 }
 
 $('tabs').onclick=e=>{const b=e.target.closest('.tab');if(!b)return;
@@ -1434,6 +1512,10 @@ $('tabs').onclick=e=>{const b=e.target.closest('.tab');if(!b)return;
   if(b.dataset.m==='cards'&&round&&round.stage!=='end'){mode='repeat';render();return}
   mode=b.dataset.m;render()};
 $('view').onclick=e=>{const b=e.target.closest('.mini');if(!b)return;const id=+b.dataset.id;
+  if(b.dataset.act==='delMine'){
+    if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='Точно удалить?';setTimeout(()=>{if(b.isConnected){b.dataset.armed='';b.textContent='Удалить'}},3000);return}
+    S.custom=S.custom.filter(c=>c.id!==id);delete S.learn[id];S.known=S.known.filter(x=>x!==id);S.repeat=S.repeat.filter(x=>x!==id);
+    buildWords();save();render();return}
   if(b.dataset.act==='toKnown'){delete S.learn[id];if(!S.known.includes(id))S.known.push(id)}
   else{S.known=S.known.filter(x=>x!==id);S.learn[id]={reps:0,streak:0}}
   save();render()};
@@ -1461,13 +1543,15 @@ if(!canSpeak){$('set').hidden=true}else{
   $('voice').onchange=e=>{S.voice=e.target.value;enVoice=voices.find(v=>v.name===S.voice)||enVoice;save();speak(LANGS[LANG].test)};
   $('rate').oninput=e=>{S.rate=+e.target.value;$('rateV').textContent=S.rate.toFixed(2)+'×';save()};
   $('test').onclick=()=>speak(LANGS[LANG].test);
+  $('auto').checked=S.auto!==false;
+  $('auto').onchange=e=>{S.auto=e.target.checked;save()};
 }
 $('langs').onclick=e=>{const b=e.target.closest('.lang');if(!b||b.dataset.g===LANG)return;
   try{if(player)player.pause();if(canTTS)speechSynthesis.cancel()}catch(err){}
   LANG=b.dataset.g;try{localStorage.setItem('cards-lang',LANG)}catch(err){}
-  WORDS=parseWords(LANGS[LANG].raw);loadState();
+  loadState();buildWords();
   mode='cards';cur=null;round=null;lt=null;revealed=false;answered=false;
-  if(canSpeak){loadVoices();$('rate').value=S.rate||0.9;$('rateV').textContent=(+$('rate').value).toFixed(2)+'×'}
+  if(canSpeak){loadVoices();$('auto').checked=S.auto!==false;$('rate').value=S.rate||0.9;$('rateV').textContent=(+$('rate').value).toFixed(2)+'×'}
   nextCard();render();
 };
 nextCard();render();
